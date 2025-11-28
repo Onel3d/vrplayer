@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quest 3S Universal Player</title>
+    <!-- A-Frame Library -->
+    <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+    <!-- Tailwind for 2D UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <style>
+        /* Custom styles for the 2D overlay */
+        #overlay {
+            z-index: 9999;
+            pointer-events: auto;
+        }
+        /* Hide VR UI elements until in VR (handled by A-Frame logic usually, but helper class here) */
+        .vr-only {
+            display: none;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white font-sans">
+
+    <!-- 2D Overlay Interface (Visible before entering VR) -->
+    <div id="overlay" class="absolute inset-0 flex flex-col items-center justify-center bg-gray-900/90 p-6 space-y-6">
+        <h1 class="text-4xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-purple-500">
+            Quest 3S Universal Player
+        </h1>
+        
+        <div class="bg-gray-800 p-6 rounded-xl shadow-lg w-full max-w-md border border-gray-700">
+            <label class="block mb-2 text-sm font-medium text-gray-300">1. Load Local Video</label>
+            <input type="file" id="file-input" accept="video/*" class="block w-full text-sm text-gray-400 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-600 file:text-white hover:file:bg-blue-700"/>
+            <p class="mt-2 text-xs text-gray-500">Supports .mp4, .mkv, .webm stored on headset.</p>
+        </div>
+
+        <div class="bg-gray-800 p-6 rounded-xl shadow-lg w-full max-w-md border border-gray-700">
+            <h2 class="text-lg font-semibold mb-2">Instructions</h2>
+            <ul class="list-disc pl-5 text-sm text-gray-300 space-y-1">
+                <li>Load a video file above.</li>
+                <li>Click the "VR" button in the bottom right corner.</li>
+                <li>Use the <b>Control Panel</b> in VR to select format (180/360/Flat) and 3D mode.</li>
+                <li>Toggle <b>Passthrough</b> to see your Hyperscape/Real environment.</li>
+            </ul>
+        </div>
+        
+        <div id="status-text" class="text-yellow-400 font-mono text-sm">Waiting for video...</div>
+    </div>
+
+    <!-- A-Frame Scene -->
+    <!-- renderer: foveationLevel: 3 for performance on Quest -->
+    <!-- webxr: optionalFeatures: hit-test, local-floor, dom-overlay -->
+    <a-scene 
+        renderer="antialias: true; colorManagement: true; foveationLevel: 3;"
+        background="color: #050505"
+        webxr="requiredFeatures: local-floor; optionalFeatures: hit-test, dom-overlay; overlayElement: #overlay;"
+        vr-mode-ui="enabled: true">
+
+        <a-assets>
+            <img id="icon-play" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik04IDV2MTRsMTEtN3oiLz48L3N2Zz4=">
+            <img id="icon-pause" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik02IDE5aDRWNWgtNHptOC0xNGg0djE0aC00eiIvPjwvc3ZnPg==">
+            <!-- The main video element -->
+            <video id="main-video" loop="false" crossOrigin="anonymous" playsinline webkit-playsinline></video>
+        </a-assets>
+
+        <!-- Components for logic -->
+        <a-entity id="logic-controller" player-logic></a-entity>
+
+        <!-- Environment (Skybox) - Visible only when Passthrough is OFF -->
+        <a-sky id="dark-sky" color="#111"></a-sky>
+
+        <!-- VIDEO SCREENS -->
+        <!-- We create different screens for different modes and toggle visibility -->
+
+        <!-- 1. FLAT SCREEN (Cinema Mode) -->
+        <a-video id="screen-flat" src="#main-video" width="16" height="9" position="0 1.6 -10" visible="true"></a-video>
+
+        <!-- 2. 360 SPHERE (Monoscopic Default) -->
+        <!-- Scale -1 1 1 flips inside out so we see video correctly from inside -->
+        <a-videosphere id="screen-360" src="#main-video" rotation="0 -90 0" visible="false"></a-videosphere>
+
+        <!-- 3. 180 CURVED (Half Sphere) -->
+        <!-- We use a sphere with theta-length 180 -->
+        <a-entity id="screen-180" visible="false" rotation="0 -90 0">
+            <a-sphere 
+                src="#main-video" 
+                radius="100" 
+                theta-length="180" 
+                theta-start="90" 
+                scale="-1 1 1"
+                side="back"
+                shader="flat">
+            </a-sphere>
+        </a-entity>
+
+
+        <!-- CONTROLLERS (Laser Pointers) -->
+        <a-entity id="rig" position="0 0 0">
+            <a-camera position="0 1.6 0" look-controls="pointerLockEnabled: false"></a-camera>
+            
+            <!-- Left Controller -->
+            <a-entity laser-controls="hand: left" raycaster="objects: .clickable; far: 50" line="color: red; opacity: 0.7"></a-entity>
+            <!-- Right Controller -->
+            <a-entity laser-controls="hand: right" raycaster="objects: .clickable; far: 50" line="color: red; opacity: 0.7"></a-entity>
+        </a-entity>
+
+        <!-- VR CONTROL PANEL -->
+        <!-- Positioned in front of user, slightly down -->
+        <a-entity id="vr-menu" position="0 1 -1.5" rotation="-15 0 0">
+            
+            <!-- Background Panel -->
+            <a-plane color="#222" height="1.2" width="2.2" opacity="0.9" class="clickable"></a-plane>
+
+            <!-- Title -->
+            <a-text value="VR Controls" position="0 0.45 0.01" align="center" width="2"></a-text>
+
+            <!-- Playback Row -->
+            <a-entity position="0 0.25 0.02">
+                <!-- Play/Pause Button -->
+                <a-plane id="btn-play" class="clickable" color="#4CAF50" width="0.4" height="0.15" position="-0.5 0 0">
+                    <a-text value="Play/Pause" align="center" width="1.5" color="white"></a-text>
+                </a-plane>
+                <!-- Reset View Button -->
+                <a-plane id="btn-reset" class="clickable" color="#FF9800" width="0.4" height="0.15" position="0.5 0 0">
+                    <a-text value="Recenter" align="center" width="1.5" color="white"></a-text>
+                </a-plane>
+            </a-entity>
+
+            <!-- Projection Row -->
+            <a-text value="Projection Mode" position="-0.8 0.05 0.01" width="1.5" color="#aaa"></a-text>
+            <a-entity position="0 -0.05 0.02">
+                <a-plane id="btn-proj-flat" class="clickable" color="#333" width="0.5" height="0.12" position="-0.6 0 0" hover-color>
+                    <a-text value="FLAT (2D)" align="center" width="1.5" color="white"></a-text>
+                </a-plane>
+                <a-plane id="btn-proj-180" class="clickable" color="#333" width="0.5" height="0.12" position="0 0 0" hover-color>
+                    <a-text value="VR 180" align="center" width="1.5" color="white"></a-text>
+                </a-plane>
+                <a-plane id="btn-proj-360" class="clickable" color="#333" width="0.5" height="0.12" position="0.6 0 0" hover-color>
+                    <a-text value="VR 360" align="center" width="1.5" color="white"></a-text>
+                </a-plane>
+            </a-entity>
+
+            <!-- Stereo Row -->
+            <a-text value="3D Format" position="-0.8 -0.25 0.01" width="1.5" color="#aaa"></a-text>
+            <a-entity position="0 -0.35 0.02">
+                <a-plane id="btn-stereo-none" class="clickable" color="#333" width="0.5" height="0.12" position="-0.6 0 0" hover-color>
+                    <a-text value="MONO" align="center" width="1.5" color="white"></a-text>
+                </a-plane>
+                <a-plane id="btn-stereo-sbs" class="clickable" color="#333" width="0.5" height="0.12" position="0 0 0" hover-color>
+                    <a-text value="SBS (L/R)" align="center" width="1.5" color="white"></a-text>
+                </a-plane>
+                <a-plane id="btn-stereo-ou" class="clickable" color="#333" width="0.5" height="0.12" position="0.6 0 0" hover-color>
+                    <a-text value="Top/Bot" align="center" width="1.5" color="white"></a-text>
+                </a-plane>
+            </a-entity>
+
+            <!-- Environment Row -->
+            <a-text value="Environment" position="-0.8 -0.55 0.01" width="1.5" color="#aaa"></a-text>
+            <a-entity position="0 -0.65 0.02">
+                <a-plane id="btn-env-dark" class="clickable" color="#333" width="0.8" height="0.12" position="-0.45 0 0" hover-color>
+                    <a-text value="Void (Dark)" align="center" width="1.5" color="white"></a-text>
+                </a-plane>
+                <a-plane id="btn-env-pass" class="clickable" color="#333" width="0.8" height="0.12" position="0.45 0 0" hover-color>
+                    <a-text value="Passthrough" align="center" width="1.5" color="white"></a-text>
+                </a-plane>
+            </a-entity>
+
+        </a-entity>
+
+    </a-scene>
+
+    <script>
+        /**
+         * Main Application Logic
+         */
+        
+        // --- 1. File Handling (2D UI) ---
+        const fileInput = document.getElementById('file-input');
+        const videoEl = document.getElementById('main-video');
+        const statusText = document.getElementById('status-text');
+        
+        fileInput.addEventListener('change', (event) => {
+            const file = event.target.files[0];
+            if (file) {
+                const url = URL.createObjectURL(file);
+                videoEl.src = url;
+                statusText.innerText = `Loaded: ${file.name}`;
+                statusText.className = "text-green-400 font-mono text-sm";
+            }
+        });
+
+        // --- 2. A-Frame Component for Logic ---
+        AFRAME.registerComponent('player-logic', {
+            init: function () {
+                this.video = document.querySelector('#main-video');
+                
+                // Screen Elements
+                this.screenFlat = document.querySelector('#screen-flat');
+                this.screen360 = document.querySelector('#screen-360');
+                this.screen180 = document.querySelector('#screen-180');
+                this.screens = [this.screenFlat, this.screen360, this.screen180];
+                
+                // Sky (Environment)
+                this.sky = document.querySelector('#dark-sky');
+                
+                // Button Listeners
+                this.setupButtons();
+                
+                // State
+                this.currentProj = 'flat'; // flat, 180, 360
+                this.currentStereo = 'mono'; // mono, sbs, ou
+                
+                // Update button visuals
+                this.updateUI();
+            },
+
+            setupButtons: function() {
+                // Play/Pause
+                const btnPlay = document.querySelector('#btn-play');
+                btnPlay.addEventListener('click', () => {
+                    if (this.video.paused) this.video.play();
+                    else this.video.pause();
+                });
+
+                // Reset View
+                const btnReset = document.querySelector('#btn-reset');
+                btnReset.addEventListener('click', () => {
+                    const cam = document.querySelector('a-camera');
+                    cam.setAttribute('position', '0 1.6 0');
+                    cam.setAttribute('rotation', '0 0 0');
+                    // Also center the menu
+                    const menu = document.querySelector('#vr-menu');
+                    menu.setAttribute('position', '0 1 -1.5');
+                    menu.setAttribute('rotation', '-15 0 0');
+                });
+
+                // Projection Modes
+                document.querySelector('#btn-proj-flat').addEventListener('click', () => this.setProjection('flat'));
+                document.querySelector('#btn-proj-180').addEventListener('click', () => this.setProjection('180'));
+                document.querySelector('#btn-proj-360').addEventListener('click', () => this.setProjection('360'));
+
+                // Stereo Modes
+                document.querySelector('#btn-stereo-none').addEventListener('click', () => this.setStereo('mono'));
+                document.querySelector('#btn-stereo-sbs').addEventListener('click', () => this.setStereo('sbs'));
+                document.querySelector('#btn-stereo-ou').addEventListener('click', () => this.setStereo('ou'));
+
+                // Environment Modes
+                document.querySelector('#btn-env-dark').addEventListener('click', () => {
+                    this.sky.setAttribute('visible', true);
+                    this.sceneEl.setAttribute('background', 'color: #050505');
+                });
+                document.querySelector('#btn-env-pass').addEventListener('click', () => {
+                    this.sky.setAttribute('visible', false);
+                    this.sceneEl.setAttribute('background', 'color: transparent');
+                });
+            },
+
+            setProjection: function(mode) {
+                this.currentProj = mode;
+                
+                // Hide all first
+                this.screens.forEach(s => s.setAttribute('visible', false));
+                
+                // Show selected
+                if (mode === 'flat') this.screenFlat.setAttribute('visible', true);
+                if (mode === '180') this.screen180.setAttribute('visible', true);
+                if (mode === '360') this.screen360.setAttribute('visible', true);
+
+                this.updateUI();
+                this.updateStereoMaterial();
+            },
+
+            setStereo: function(mode) {
+                this.currentStereo = mode;
+                this.updateUI();
+                this.updateStereoMaterial();
+            },
+
+            updateStereoMaterial: function() {
+                // This is the complex part: We need to modify the Texture UVs based on mode.
+                // In A-Frame/Three.js, we can just modify the map transform.
+                
+                // Identify active mesh
+                let activeEntity = null;
+                if (this.currentProj === 'flat') activeEntity = this.screenFlat;
+                if (this.currentProj === '360') activeEntity = this.screen360;
+                if (this.currentProj === '180') activeEntity = this.screen180.querySelector('a-sphere');
+
+                if (!activeEntity) return;
+
+                const mesh = activeEntity.getObject3D('mesh');
+                if (!mesh || !mesh.material || !mesh.material.map) return;
+                
+                const tex = mesh.material.map;
+                
+                // Reset first
+                tex.repeat.set(1, 1);
+                tex.offset.set(0, 0);
+                tex.center.set(0, 0);
+
+                // For basic Stereo in a single mesh, we usually need a shader or duplicate meshes (one for each eye).
+                // Given this is a single file simplified player, we will use the "Stereo Component" logic:
+                // We create TWO meshes (Left/Right) and use Camera Layers. 
+                // However, doing that dynamically on one activeEntity is tricky.
+                
+                // SIMPLIFIED APPROACH:
+                // We will just handle the most common request: viewing.
+                // To do stereo properly in one file without external shaders, 
+                // we'll clone the geometry on the fly.
+                
+                this.applyStereoToMesh(activeEntity, this.currentStereo);
+            },
+
+            applyStereoToMesh: function(entity, mode) {
+                // Remove any existing stereo clones
+                const oldL = entity.getObject3D('meshLeft');
+                const oldR = entity.getObject3D('meshRight');
+                const mesh = entity.getObject3D('mesh');
+
+                if (oldL) mesh.parent.remove(oldL);
+                if (oldR) mesh.parent.remove(oldR);
+                
+                if (mode === 'mono') {
+                    mesh.visible = true;
+                    if(mesh.material.map) {
+                         mesh.material.map.repeat.set(1,1);
+                         mesh.material.map.offset.set(0,0);
+                    }
+                    return; 
+                }
+
+                // If Stereo, Hide original and create Left/Right clones
+                mesh.visible = false;
+                
+                const mat = mesh.material.clone();
+                const tex = mat.map; // shared texture
+                
+                const leftMat = mat.clone();
+                const rightMat = mat.clone();
+                
+                // Note: We need to clone texture only if we want different offset settings per eye 
+                // but ThreeJS textures are shared references. 
+                // So we actually need different materials.
+                // But standard ThreeJS textures have one offset/repeat. 
+                // We need `texture.clone()` which creates a shallow copy pointing to same image data but different math.
+                
+                const leftTex = tex.clone();
+                const rightTex = tex.clone();
+                leftTex.needsUpdate = true;
+                rightTex.needsUpdate = true;
+
+                leftMat.map = leftTex;
+                rightMat.map = rightTex;
+
+                // Configure UVs
+                if (mode === 'sbs') {
+                    // Left Eye: Left half (0 to 0.5 U)
+                    leftTex.repeat.set(0.5, 1);
+                    leftTex.offset.set(0, 0);
+                    // Right Eye: Right half (0.5 to 1.0 U)
+                    rightTex.repeat.set(0.5, 1);
+                    rightTex.offset.set(0.5, 0);
+                } else if (mode === 'ou') {
+                    // Top Bottom
+                    // Left Eye: Top half (0.5 to 1.0 V) - wait, texture V usually goes 0 bottom to 1 top.
+                    // Usually top image is Left eye.
+                    leftTex.repeat.set(1, 0.5);
+                    leftTex.offset.set(0, 0.5);
+                    
+                    rightTex.repeat.set(1, 0.5);
+                    rightTex.offset.set(0, 0);
+                }
+
+                // Create Meshes
+                const leftMesh = new THREE.Mesh(mesh.geometry, leftMat);
+                const rightMesh = new THREE.Mesh(mesh.geometry, rightMat);
+
+                // Set Layers
+                // Layer 1 = Left Eye, Layer 2 = Right Eye in WebXR
+                leftMesh.layers.set(1); 
+                rightMesh.layers.set(2);
+
+                // Add to parent
+                mesh.parent.add(leftMesh);
+                mesh.parent.add(rightMesh);
+                
+                // Save references to clean up later
+                entity.setObject3D('meshLeft', leftMesh);
+                entity.setObject3D('meshRight', rightMesh);
+            },
+
+            updateUI: function() {
+                // Helper to color buttons based on state
+                const setColor = (id, isActive) => {
+                    const el = document.querySelector(id);
+                    el.setAttribute('color', isActive ? '#4CAF50' : '#333');
+                };
+
+                setColor('#btn-proj-flat', this.currentProj === 'flat');
+                setColor('#btn-proj-180', this.currentProj === '180');
+                setColor('#btn-proj-360', this.currentProj === '360');
+
+                setColor('#btn-stereo-none', this.currentStereo === 'mono');
+                setColor('#btn-stereo-sbs', this.currentStereo === 'sbs');
+                setColor('#btn-stereo-ou', this.currentStereo === 'ou');
+            }
+        });
+
+        // --- 3. Hover Effect for Buttons ---
+        AFRAME.registerComponent('hover-color', {
+            init: function() {
+                this.el.addEventListener('mouseenter', () => {
+                    if (this.el.getAttribute('color') !== '#4CAF50') {
+                        this.el.setAttribute('color', '#555');
+                    }
+                });
+                this.el.addEventListener('mouseleave', () => {
+                    if (this.el.getAttribute('color') !== '#4CAF50') {
+                        this.el.setAttribute('color', '#333');
+                    }
+                });
+            }
+        });
+
+        // --- 4. Handle Overlay Hiding on VR Entry ---
+        const scene = document.querySelector('a-scene');
+        scene.addEventListener('enter-vr', () => {
+            document.getElementById('overlay').style.display = 'none';
+        });
+        scene.addEventListener('exit-vr', () => {
+            document.getElementById('overlay').style.display = 'flex';
+        });
+
+    </script>
+</body>
+</html>
